@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Snow Globe for Goldie (3D)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Marcellus+SC&family=Karla:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* layout: a cranberry wall. title top-left, then one real-time 3D snow globe on a turned wooden base
+     with an engraved brass plaque, and a single line of status under it. */
+  --wall:#7A1630;
+  --wall-dk:#4E0C1D;
+  --cream:#FFF3E2;
+  --rose:#F3CFD6;
+  --brass:#E3BD62;
+  --plaque:"Marcellus SC","Copperplate","Georgia",serif;
+  --body:"Karla","Avenir Next","Helvetica Neue",system-ui,sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:radial-gradient(110% 70% at 50% 46%,#9A2343 0%,var(--wall) 48%,var(--wall-dk) 100%);color:var(--cream);font-family:var(--body);
+  overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.shelf{height:100%;max-width:520px;margin:0 auto;display:flex;flex-direction:column;padding:18px 16px 18px}
+header{display:flex;flex-direction:column;gap:5px}
+h1{font-family:var(--plaque);font-weight:400;font-size:clamp(26px,7.8vw,35px);line-height:1.05;letter-spacing:.5px}
+.sub{font-size:15.5px;line-height:1.35;max-width:36ch;color:var(--rose)}
+.stage{position:relative;flex:1;min-height:260px;margin:0 -16px}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+canvas:focus-visible{outline:2px dashed var(--brass);outline-offset:-6px}
+.under{display:flex;flex-direction:column;align-items:center;gap:9px;font-size:14.5px;color:var(--rose);text-align:center;min-height:74px}
+.tilt{font-family:var(--plaque);font-size:14px;letter-spacing:1px;color:var(--wall-dk);background:var(--brass);border:0;padding:10px 18px 9px;cursor:pointer;
+  clip-path:polygon(10px 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,10px 100%,0 50%)}
+.tilt:active{transform:translateY(2px)}
+.tilt:focus-visible{outline:2px dashed var(--cream);outline-offset:4px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.fallback{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:30px;font-size:17px;line-height:1.4}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main class="shelf">
+  <header>
+    <h1 id="title">A snow globe for you</h1>
+    <p class="sub">Shake it: drag fast across the glass, back and forth. Drag slowly to turn it. Tap the little things inside.</p>
+  </header>
+  <div class="stage">
+    <canvas id="c" tabindex="0" aria-label="A 3D snow globe with two small figures inside. Drag quickly to shake it, or press Enter."></canvas>
+    <p class="fallback" id="fallback" hidden>This version needs 3D graphics, and they did not start on this device. Try reloading the page.</p>
+  </div>
+  <div class="under">
+    <p id="count">not shaken yet</p>
+    <button class="tilt" id="tilt" type="button" hidden>let me shake my phone for real</button>
+  </div>
+  <p class="sr" id="said" aria-live="polite"></p>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/* ---------- make it yours ---------- */
+const CONFIG = {
+  herName: "Goldie",
+  myName: "Nick",
+  lines: [   // one new line is engraved on the plaque for each shake
+    "i would stand in the cold with you for hours",
+    "you are my favorite person to be warm with",
+    "every season is better with you in it",
+    "you make ordinary nights feel like this",
+    "you can have my jacket, my gloves and the last sip of cocoa",
+    "home is wherever you are standing",
+    "i hope it snows on a day we have nowhere to be",
+    "you are the reason i like winter now",
+    "still falling for you. snow joke. also true.",
+    "i love you, {name}"
+  ],
+  her: { coat:0xFFC21A, hat:0xF4EDE2, skin:0xF0C7A0 },
+  him: { coat:0x3C63D9, hat:0x232B4A, skin:0xEDBE98 }
+};
+const $=id=>document.getElementById(id);
+const HER=CONFIG.herName||'you';
+$('title').textContent='A snow globe for '+HER;
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+(function(){
+  const cv=$('c'), fail=()=>{ $('fallback').hidden=false; cv.hidden=true; };
+  if(!window.THREE){ fail(); return; }
+  const T=THREE; let renderer;
+  try{ renderer=new T.WebGLRenderer({canvas:cv,antialias:true,alpha:true}); }catch(e){ fail(); return; }
+  renderer.setPixelRatio(Math.min(2,window.devicePixelRatio||1));
+  renderer.outputEncoding=T.sRGBEncoding; renderer.toneMapping=T.ACESFilmicToneMapping; renderer.toneMappingExposure=1.05;
+  renderer.shadowMap.enabled=true; renderer.shadowMap.type=T.PCFSoftShadowMap; renderer.setClearColor(0x000000,0);
+
+  const scene=new T.Scene(), camera=new T.PerspectiveCamera(30,1,.1,60);
+
+  /* ---------- small texture helpers ---------- */
+  function canvasTex(w,h,draw,srgb){ const c=document.createElement('canvas'); c.width=w; c.height=h; draw(c.getContext('2d'),w,h); const t=new T.CanvasTexture(c); if(srgb!==false) t.encoding=T.sRGBEncoding; return t; }
+  const softDot=canvasTex(64,64,(x)=>{ const g=x.createRadialGradient(32,32,0,32,32,32); g.addColorStop(0,'rgba(255,255,255,1)'); g.addColorStop(.45,'rgba(255,255,255,.85)'); g.addColorStop(1,'rgba(255,255,255,0)'); x.fillStyle=g; x.fillRect(0,0,64,64); });
+  const std=(color,rough,metal)=>new T.MeshStandardMaterial({color:color,roughness:rough==null?.8:rough,metalness:metal||0});
+
+  /* ---------- the room, reflected in the glass ---------- */
+  (function(){
+    const env=new T.Scene();
+    const grad=canvasTex(16,256,(x,w,h)=>{ const g=x.createLinearGradient(0,0,0,h); g.addColorStop(0,'#fff0de'); g.addColorStop(.35,'#b8526a'); g.addColorStop(.62,'#7a1630'); g.addColorStop(1,'#1c060d'); x.fillStyle=g; x.fillRect(0,0,w,h); });
+    env.add(new T.Mesh(new T.SphereGeometry(12,32,16),new T.MeshBasicMaterial({map:grad,side:T.BackSide})));
+    [[-5,6,4,5,3.2],[6,4,-1,3,5],[0,7,-6,7,2.4],[-2,2.5,7,2.2,3.4]].forEach(b=>{ const m=new T.Mesh(new T.PlaneGeometry(b[3],b[4]),new T.MeshBasicMaterial({color:new T.Color(6,6,5.6),side:T.DoubleSide})); m.position.set(b[0],b[1],b[2]); m.lookAt(0,0,0); env.add(m); });
+    try{ const pm=new T.PMREMGenerator(renderer); scene.environment=pm.fromScene(env,.03).texture; pm.dispose(); }catch(e){}
+  })();
+
+  /* ---------- lights ---------- */
+  scene.add(new T.HemisphereLight(0xcfe0ff,0x3a2030,.55));
+  const moon=new T.DirectionalLight(0xdfe9ff,1.05); moon.position.set(-2.2,4.2,3.4); moon.castShadow=true;
+  moon.shadow.mapSize.set(1024,1024); moon.shadow.bias=-.0015; const sc=moon.shadow.camera; sc.left=-1.4; sc.right=1.4; sc.top=1.6; sc.bottom=-1.6; sc.near=.5; sc.far=12; scene.add(moon);
+
+  /* ---------- rig: base + globe, everything that moves together ---------- */
+  const rig=new T.Group(); rig.position.y=-.5; scene.add(rig);
+  // soft contact shadow on the shelf
+  const blob=canvasTex(128,128,(x)=>{ const g=x.createRadialGradient(64,64,6,64,64,62); g.addColorStop(0,'rgba(20,0,8,.62)'); g.addColorStop(.55,'rgba(20,0,8,.3)'); g.addColorStop(1,'rgba(20,0,8,0)'); x.fillStyle=g; x.fillRect(0,0,128,128); });
+  const shadowBlob=new T.Mesh(new T.PlaneGeometry(3.4,3.4),new T.MeshBasicMaterial({map:blob,transparent:true,depthWrite:false})); shadowBlob.rotation.x=-Math.PI/2; shadowBlob.position.y=-1.125; shadowBlob.scale.y=.5; scene.add(shadowBlob);
+
+  // turned wooden base
+  const wood=canvasTex(256,256,(x,w,h)=>{ x.fillStyle='#5a3018'; x.fillRect(0,0,w,h);
+    for(let i=0;i<90;i++){ const y=Math.random()*h; x.strokeStyle=Math.random()<.5?'rgba(30,14,5,'+(.12+Math.random()*.25)+')':'rgba(150,90,45,'+(.08+Math.random()*.18)+')'; x.lineWidth=.6+Math.random()*2.4; x.beginPath(); x.moveTo(0,y);
+      for(let px=0;px<=w;px+=16) x.lineTo(px,y+Math.sin(px/40+i)*3); x.stroke(); } });
+  wood.wrapS=wood.wrapT=T.RepeatWrapping; wood.repeat.set(3,1);
+  const prof=[[0,-.62],[.86,-.62],[.9,-.6],[.9,-.53],[.84,-.5],[.8,-.47],[.79,-.19],[.83,-.16],[.83,-.11],[.76,-.07],[0,-.07]].map(p=>new T.Vector2(p[0],p[1]));
+  const base=new T.Mesh(new T.LatheGeometry(prof,72),new T.MeshPhysicalMaterial({map:wood,roughness:.42,metalness:0,clearcoat:.7,clearcoatRoughness:.22}));
+  base.castShadow=true; base.receiveShadow=true; rig.add(base);
+  const brass=new T.MeshStandardMaterial({color:0xd6a744,metalness:1,roughness:.27});
+  const ring=new T.Mesh(new T.TorusGeometry(.765,.034,16,72),brass); ring.rotation.x=Math.PI/2; ring.position.y=-.07; rig.add(ring);
+  const foot=new T.Mesh(new T.TorusGeometry(.885,.02,12,72),brass); foot.rotation.x=Math.PI/2; foot.position.y=-.515; rig.add(foot);
+
+  // engraved plaque, redrawn each shake
+  const pc=document.createElement('canvas'); pc.width=640; pc.height=200; const px=pc.getContext('2d');
+  const plaqueTex=new T.CanvasTexture(pc); plaqueTex.encoding=T.sRGBEncoding; plaqueTex.anisotropy=4;
+  function engrave(text){
+    const g=px.createLinearGradient(0,0,640,200); g.addColorStop(0,'#f5dc94'); g.addColorStop(.5,'#dfb85a'); g.addColorStop(1,'#c2933a'); px.fillStyle=g; px.fillRect(0,0,640,200);
+    px.strokeStyle='rgba(70,44,10,.55)'; px.lineWidth=5; px.strokeRect(12,12,616,176); px.strokeStyle='rgba(255,255,255,.35)'; px.lineWidth=2; px.strokeRect(20,20,600,160);
+    let fs=46, lines; const fam='"Marcellus SC",Georgia,serif';
+    do{ px.font=fs+'px '+fam; lines=[]; let cur=''; text.split(' ').forEach(w=>{ const t=cur?cur+' '+w:w; if(px.measureText(t).width>556&&cur){ lines.push(cur); cur=w; } else cur=t; }); lines.push(cur); fs-=2; }while((lines.length>3||lines.length*(fs+2)*1.15>150)&&fs>18);
+    px.textAlign='center'; px.textBaseline='middle'; const lh=(fs+2)*1.15, y0=100-(lines.length-1)*lh/2;
+    lines.forEach((l,i)=>{ px.fillStyle='rgba(255,255,255,.5)'; px.fillText(l,320,y0+i*lh+2); px.fillStyle='#3b2409'; px.fillText(l,320,y0+i*lh); });
+    plaqueTex.needsUpdate=true; $('said').textContent=text;
+  }
+  const plaque=new T.Mesh(new T.CylinderGeometry(.803,.813,.2,40,1,true,-.5,1.0),new T.MeshStandardMaterial({map:plaqueTex,metalness:.75,roughness:.36}));
+  plaque.position.y=-.335; rig.add(plaque); engrave('shake me');
+  if(document.fonts&&document.fonts.ready) document.fonts.ready.then(()=>{ if(!shakes) engrave('shake me'); });
+
+  /* ---------- inside the globe ---------- */
+  const inside=new T.Group(); inside.position.y=.62; rig.add(inside);
+  const snowMat=new T.MeshStandardMaterial({color:0xf3f7ff,roughness:.95,metalness:0});
+  const cap=new T.Mesh(new T.SphereGeometry(.985,56,20,0,Math.PI*2,Math.PI*.62,Math.PI*.38),snowMat); inside.add(cap);
+  const dome=new T.Mesh(new T.SphereGeometry(.912,56,16,0,Math.PI*2,0,Math.PI/2),snowMat); dome.scale.y=.16; dome.position.y=-.362; dome.receiveShadow=true; inside.add(dome);
+  const gh=(x,z)=>-.362+.146*Math.sqrt(Math.max(0,1-(x*x+z*z)/.832));
+  const shade=o=>{ o.traverse(m=>{ if(m.isMesh&&!m.userData.glow){ m.castShadow=true; m.receiveShadow=true; } }); return o; };
+
+  function tree(h){ const g=new T.Group(); const trunk=new T.Mesh(new T.CylinderGeometry(h*.035,h*.05,h*.22,8),std(0x5b3a22,.9)); trunk.position.y=h*.11; g.add(trunk);
+    for(let i=0;i<3;i++){ const r=h*(.3-i*.07), hh=h*.4, y=h*(.34+i*.2); const c=new T.Mesh(new T.ConeGeometry(r,hh,14),std([0x14573f,0x1a6b4b,0x1f7d57][i],.85)); c.position.y=y; g.add(c);
+      const s=new T.Mesh(new T.ConeGeometry(r*.62,hh*.6,14),snowMat); s.position.y=y+hh*.215; g.add(s); }
+    return shade(g); }
+  [[-.5,-.18,.56],[.6,.08,.4],[-.16,-.52,.46],[.36,-.56,.34]].forEach(t=>{ const g=tree(t[2]); g.position.set(t[0],gh(t[0],t[1])-.01,t[1]); inside.add(g); });
+
+  // house
+  const winMat=new T.MeshStandardMaterial({color:0x3b4a6b,emissive:0xffc45a,emissiveIntensity:1.7,roughness:.4});
+  const houseG=new T.Group(); houseG.userData.tap='window';
+  (function(){ const add=(geo,mat,x,y,z,glow)=>{ const m=new T.Mesh(geo,mat); m.position.set(x,y,z); if(glow) m.userData.glow=true; houseG.add(m); return m; };
+    add(new T.BoxGeometry(.34,.2,.26),std(0xf1dcbd,.85),0,.1,0);
+    const roof=add(new T.ConeGeometry(.275,.17,4),std(0xa23c2c,.8),0,.285,0); roof.rotation.y=Math.PI/4;
+    const rs=add(new T.ConeGeometry(.2,.125,4),snowMat,0,.312,0); rs.rotation.y=Math.PI/4;
+    add(new T.BoxGeometry(.05,.13,.05),std(0x7a3b2a,.9),.09,.31,-.03); add(new T.BoxGeometry(.06,.014,.06),snowMat,.09,.38,-.03);
+    add(new T.BoxGeometry(.07,.12,.012),std(0x6b3a1e,.8),.08,.06,.131);
+    add(new T.BoxGeometry(.1,.085,.012),winMat,-.07,.115,.131,true);
+    add(new T.BoxGeometry(.008,.085,.016),std(0x6b3a1e,.8),-.07,.115,.133); add(new T.BoxGeometry(.1,.008,.016),std(0x6b3a1e,.8),-.07,.115,.133); })();
+  const houseLight=new T.PointLight(0xffc870,.9,1.2,2); houseLight.position.set(-.07,.12,.24); houseG.add(houseLight);
+  houseG.position.set(.3,gh(.3,-.2)-.01,-.2); houseG.rotation.y=-.42; inside.add(shade(houseG));
+  const smoke=[]; for(let i=0;i<5;i++){ const s=new T.Sprite(new T.SpriteMaterial({map:softDot,transparent:true,opacity:0,depthWrite:false})); s.userData.t=i/5; houseG.add(s); smoke.push(s); }
+
+  // street lamp
+  const lampMat=new T.MeshStandardMaterial({color:0x55607f,emissive:0xffd98a,emissiveIntensity:2.2,roughness:.4});
+  const lampG=new T.Group(); lampG.userData.tap='lamp';
+  (function(){ const dark=std(0x1e2440,.6,.3); const pole=new T.Mesh(new T.CylinderGeometry(.009,.013,.36,10),dark); pole.position.y=.18; lampG.add(pole);
+    const foot2=new T.Mesh(new T.CylinderGeometry(.026,.03,.02,12),dark); foot2.position.y=.01; lampG.add(foot2);
+    const lant=new T.Mesh(new T.BoxGeometry(.05,.065,.05),lampMat); lant.position.y=.395; lant.userData.glow=true; lampG.add(lant);
+    const capm=new T.Mesh(new T.ConeGeometry(.048,.035,4),dark); capm.position.y=.445; capm.rotation.y=Math.PI/4; lampG.add(capm); })();
+  (function(){ const hit=new T.Mesh(new T.BoxGeometry(.16,.52,.16),new T.MeshBasicMaterial({visible:false})); hit.position.y=.24; lampG.add(hit); })();
+  const lampLight=new T.PointLight(0xffd98a,1.0,1.3,2); lampLight.position.y=.395; lampG.add(lampLight);
+  lampG.position.set(-.3,gh(-.3,.2)-.005,.2); inside.add(shade(lampG));
+
+  // the two of them
+  function person(o,glasses,pom){ const g=new T.Group(), dark=std(0x2a2440,.8);
+    const add=(geo,mat,x,y,z)=>{ const m=new T.Mesh(geo,mat); m.position.set(x,y,z); g.add(m); return m; };
+    add(new T.CylinderGeometry(.014,.014,.07,8),dark,-.02,.035,0); add(new T.CylinderGeometry(.014,.014,.07,8),dark,.02,.035,0);
+    add(new T.CylinderGeometry(.04,.06,.125,18),std(o.coat,.75),0,.125,0);
+    const sc=add(new T.TorusGeometry(.038,.013,8,18),std(0xd8343f,.8),0,.188,0); sc.rotation.x=Math.PI/2; add(new T.BoxGeometry(.02,.05,.012),std(0xd8343f,.8),.022,.165,.036);
+    add(new T.SphereGeometry(.045,20,16),std(o.skin,.7),0,.228,0);
+    add(new T.SphereGeometry(.0475,20,10,0,Math.PI*2,0,Math.PI*.52),std(o.hat,.9),0,.233,0);
+    const brim=add(new T.TorusGeometry(.046,.008,8,20),std(o.hat,.9),0,.236,0); brim.rotation.x=Math.PI/2;
+    if(pom) add(new T.SphereGeometry(.017,12,10),std(0xff7fa8,.95),0,.288,0);
+    add(new T.SphereGeometry(.0055,8,8),dark,-.016,.228,.042); add(new T.SphereGeometry(.0055,8,8),dark,.016,.228,.042);
+    if(glasses){ const gm=std(0x1b1b2a,.4,.5); add(new T.TorusGeometry(.0135,.0028,6,16),gm,-.017,.228,.044); add(new T.TorusGeometry(.0135,.0028,6,16),gm,.017,.228,.044); add(new T.BoxGeometry(.01,.003,.003),gm,0,.228,.045); }
+    const hit=new T.Mesh(new T.BoxGeometry(.17,.36,.17),new T.MeshBasicMaterial({visible:false})); hit.position.y=.17; g.add(hit);
+    g.userData.tap='kiss'; return shade(g); }
+  const nick=person(CONFIG.him,true,false), goldie=person(CONFIG.her,false,true); goldie.scale.setScalar(.9);
+  const NX=-.045, GX=.075, FZ=.4; nick.position.set(NX,gh(NX,FZ),FZ); goldie.position.set(GX,gh(GX,FZ),FZ); nick.rotation.y=.18; goldie.rotation.y=-.2; inside.add(nick); inside.add(goldie);
+  const heartTex=canvasTex(64,64,(x)=>{ x.fillStyle='#ff4f7b'; x.beginPath(); x.moveTo(32,56); x.bezierCurveTo(-8,30,10,2,32,20); x.bezierCurveTo(54,2,72,30,32,56); x.fill(); });
+  const hearts=[];
+
+  // snow
+  const N=reduce?260:650, P=new Float32Array(N*3), V=new Float32Array(N*3), rest=new Uint8Array(N);
+  for(let i=0;i<N;i++){ const a=Math.random()*6.283, r=Math.sqrt(Math.random())*.86, y=-.2+Math.random()*1.0, rr=Math.min(r,Math.sqrt(Math.max(0,.9*.9-y*y))); P[i*3]=Math.cos(a)*rr; P[i*3+1]=y; P[i*3+2]=Math.sin(a)*rr; }
+  const sgeo=new T.BufferGeometry(); const pattr=new T.BufferAttribute(P,3); sgeo.setAttribute('position',pattr);
+  const flakes=new T.Points(sgeo,new T.PointsMaterial({map:softDot,color:0xffffff,size:.05,sizeAttenuation:true,transparent:true,depthWrite:false,opacity:.95})); flakes.frustumCulled=false; inside.add(flakes);
+
+  // glass: reflections added on top, a faint body tint, and a bright rim
+  const sph=new T.SphereGeometry(1,72,48);
+  const tint=new T.Mesh(sph,new T.MeshBasicMaterial({color:0xcfe6ff,transparent:true,opacity:.06,depthWrite:false})); tint.renderOrder=10; inside.add(tint);
+  const refl=new T.Mesh(sph,new T.MeshStandardMaterial({color:0x000000,roughness:.03,metalness:0,envMapIntensity:2.2,transparent:true,blending:T.AdditiveBlending,depthWrite:false})); refl.renderOrder=11; inside.add(refl);
+  const rim=new T.Mesh(sph,new T.ShaderMaterial({transparent:true,depthWrite:false,
+    vertexShader:'varying vec3 vN; varying vec3 vV; void main(){ vec4 mv=modelViewMatrix*vec4(position,1.0); vN=normalize(normalMatrix*normal); vV=normalize(-mv.xyz); gl_Position=projectionMatrix*mv; }',
+    fragmentShader:'varying vec3 vN; varying vec3 vV; void main(){ float f=pow(1.0-max(dot(normalize(vN),normalize(vV)),0.0),2.4); gl_FragColor=vec4(0.86,0.93,1.0,f*0.62); }'}));
+  rim.scale.setScalar(1.003); rim.renderOrder=12; inside.add(rim);
+
+  /* ---------- sound ---------- */
+  let ac=null;
+  function audio(){ try{ if(!ac){ const AC=window.AudioContext||window.webkitAudioContext; if(AC) ac=new AC(); } if(ac&&ac.state==='suspended') ac.resume(); }catch(e){} }
+  function bell(f,when,vol){ if(!ac) return; try{ const t=ac.currentTime+(when||0); [1,2.76,5.4].forEach((m,k)=>{ const o=ac.createOscillator(), g=ac.createGain(); o.type='sine'; o.frequency.value=f*m;
+    g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime((vol||.08)/(k+1),t+.006); g.gain.exponentialRampToValueAtTime(.0006,t+1.6/(k+1)); o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t+1.7); }); }catch(e){} }
+
+  /* ---------- shaking ---------- */
+  let yaw=0,yawV=0,pitch=0,pitchV=0,roll=0,rollV=0,energy=0,lastShake=0,shakes=0,hop=0,kiss=0,lampOn=true,winOn=true,down=null;
+  function stir(ix,iy,iz,big){ for(let i=0;i<N;i++){ const k=.4+Math.random()*.9, j=big?.05:.012; V[i*3]+=ix*k+(Math.random()-.5)*j; V[i*3+1]+=iy*k+(Math.random()-.5)*j+(big?.025:0); V[i*3+2]+=iz*k+(Math.random()-.5)*j; rest[i]=0; } }
+  function shake(){
+    const now=performance.now(); if(now-lastShake<1300) return; lastShake=now; shakes++; energy=0; hop=1; stir(0,0,0,true); rollV+=(Math.random()<.5?-1:1)*.05;
+    [1319,1568,1760,2093].forEach((f,i)=>bell(f,i*.09,.06));
+    engrave(CONFIG.lines[(shakes-1)%CONFIG.lines.length].replace('{name}',HER.toLowerCase()));
+    $('count').textContent=shakes===1?'shaken once. go again.':'shaken '+shakes+' times'+(shakes>=CONFIG.lines.length?'. that is all of them, and they start over.':'');
+  }
+  cv.addEventListener('pointerdown',e=>{ audio(); down={x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,moved:0}; try{ cv.setPointerCapture(e.pointerId); }catch(_){ } });
+  cv.addEventListener('pointermove',e=>{ if(!down) return; const dx=e.clientX-down.x, dy=e.clientY-down.y, d=Math.hypot(dx,dy); down.x=e.clientX; down.y=e.clientY; down.moved+=d;
+    yawV+=dx*.0016; pitchV+=dy*.0006; stir(dx*.0009,-dy*.0009,0,false); energy+=d; if(energy>cv.clientWidth*2.2) shake(); });
+  cv.addEventListener('pointerup',e=>{ if(down&&down.moved<9) tap(e.clientX,e.clientY); down=null; });
+  cv.addEventListener('pointercancel',()=>{ down=null; });
+  cv.addEventListener('keydown',e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); audio(); shake(); } else if(e.key==='ArrowLeft'){ yawV-=.05; } else if(e.key==='ArrowRight'){ yawV+=.05; } });
+  const ray=new T.Raycaster(), ndc=new T.Vector2(), tappable=[nick,goldie,houseG,lampG];
+  function tap(x,y){
+    const r=cv.getBoundingClientRect(); ndc.set((x-r.left)/r.width*2-1,-((y-r.top)/r.height)*2+1); ray.setFromCamera(ndc,camera);
+    const hits=ray.intersectObjects(tappable,true); let what=null;
+    if(hits.length){ let o=hits[0].object; while(o&&!o.userData.tap) o=o.parent; what=o&&o.userData.tap; }
+    if(what==='kiss'){ kiss=1; const s=new T.Sprite(new T.SpriteMaterial({map:heartTex,transparent:true,depthWrite:false})); s.scale.setScalar(.01); s.position.set((NX+GX)/2,gh(0,FZ)+.33,FZ); s.userData.l=1; inside.add(s); hearts.push(s); bell(1568,0,.07); bell(2093,.12,.07); }
+    else if(what==='window'){ winOn=!winOn; winMat.emissiveIntensity=winOn?1.7:0; houseLight.intensity=winOn?.9:0; bell(winOn?1175:880,0,.05); }
+    else if(what==='lamp'){ lampOn=!lampOn; lampMat.emissiveIntensity=lampOn?2.2:0; lampLight.intensity=lampOn?1:0; bell(lampOn?1397:988,0,.05); }
+    else stir(0,.012,0,false);
+  }
+  let lastA=null;
+  function onMotion(ev){ const a=ev.accelerationIncludingGravity; if(!a||a.x==null) return;
+    if(lastA){ const dx=a.x-lastA.x, dy=a.y-lastA.y, d=Math.hypot(dx,dy); if(d>1.2){ stir(dx*.004,-dy*.004,0,false); yawV+=dx*.004; rollV+=dx*.002; energy+=d*26; if(energy>cv.clientWidth*2.2) shake(); } }
+    lastA={x:a.x,y:a.y}; }
+  if('DeviceMotionEvent' in window){ const b=$('tilt'); b.hidden=false;
+    b.addEventListener('click',async()=>{ audio(); const bad=()=>{ b.textContent='not available here. drag the glass instead.'; b.disabled=true; };
+      try{ if(typeof DeviceMotionEvent.requestPermission==='function'){ const r=await DeviceMotionEvent.requestPermission(); if(r!=='granted'){ bad(); return; } }
+        let got=false; const probe=ev=>{ if(ev.accelerationIncludingGravity&&ev.accelerationIncludingGravity.x!=null) got=true; };
+        addEventListener('devicemotion',probe); addEventListener('devicemotion',onMotion);
+        setTimeout(()=>{ removeEventListener('devicemotion',probe); if(got){ b.textContent='shaking is on. go ahead.'; b.disabled=true; } else bad(); },900);
+      }catch(e){ bad(); } }); }
+
+  /* ---------- frame ---------- */
+  function size(){ const w=cv.clientWidth||300, h=cv.clientHeight||300; renderer.setSize(w,h,false); camera.aspect=w/h; const t=Math.tan(15*Math.PI/180);
+    camera.position.set(0,.42,Math.max(1.3/t,1.08/(t*camera.aspect))); camera.lookAt(0,-.02,0); camera.updateProjectionMatrix(); }
+  addEventListener('resize',size); size();
+  let last=performance.now();
+  function frame(now){
+    const dt=Math.min(.05,(now-last)/1000), k=dt*60; last=now;
+    // the globe springs back to face her, so the plaque stays readable
+    yawV+=(-yaw*.02-yawV*.07)*k; yaw+=yawV*k; pitchV+=(-pitch*.05-pitchV*.14)*k; pitch+=pitchV*k; rollV+=(-roll*.09-rollV*.12)*k; roll+=rollV*k;
+    pitch=Math.max(-.22,Math.min(.22,pitch));
+    rig.rotation.set(pitch,yaw,roll); energy*=Math.pow(.955,k);
+    // snow: the water lags behind when the globe turns
+    const lag=-yawV*k*.86, cs=Math.cos(lag), sn=Math.sin(lag), tt=now/1000;
+    for(let i=0;i<N;i++){ const a=i*3; if(rest[i]) continue;
+      let x=P[a], y=P[a+1], z=P[a+2]; const rx=x*cs-z*sn, rz=x*sn+z*cs; x=rx; z=rz;
+      V[a+1]-=.00042*k; V[a]+=Math.sin(tt*.9+i)*.00009*k; V[a+2]+=Math.cos(tt*.8+i*1.7)*.00009*k;
+      const dmp=Math.pow(.972,k); V[a]*=dmp; V[a+1]*=dmp; V[a+2]*=dmp; x+=V[a]*k; y+=V[a+1]*k; z+=V[a+2]*k;
+      const d=Math.sqrt(x*x+y*y+z*z); if(d>.955){ const nx=x/d, ny=y/d, nz=z/d; x=nx*.955; y=ny*.955; z=nz*.955; const dot=V[a]*nx+V[a+1]*ny+V[a+2]*nz; if(dot>0){ V[a]-=1.5*dot*nx; V[a+1]-=1.5*dot*ny; V[a+2]-=1.5*dot*nz; } }
+      const g=gh(x,z)+.006; if(y<g){ y=g; if(Math.abs(V[a])+Math.abs(V[a+1])+Math.abs(V[a+2])<.006){ rest[i]=1; V[a]=V[a+1]=V[a+2]=0; } else { V[a+1]*=-.2; V[a]*=.6; V[a+2]*=.6; } }
+      P[a]=x; P[a+1]=y; P[a+2]=z; }
+    pattr.needsUpdate=true;
+    // the two of them
+    hop*=Math.pow(.93,k); kiss*=Math.pow(.97,k); const hy=reduce?0:Math.abs(Math.sin(now/90))*hop*.05, kk=Math.min(1,kiss*1.6);
+    nick.position.set(NX+kk*.014,gh(NX,FZ)+hy,FZ); goldie.position.set(GX-kk*.014,gh(GX,FZ)+hy,FZ); nick.rotation.z=-kk*.16; goldie.rotation.z=kk*.2;
+    for(let i=hearts.length-1;i>=0;i--){ const s=hearts[i]; s.userData.l-=.011*k; s.position.y+=.0016*k; const sc2=.09*Math.min(1,(1-s.userData.l)*6+.2); s.scale.setScalar(sc2); s.material.opacity=Math.min(1,s.userData.l*2); if(s.userData.l<=0){ inside.remove(s); hearts.splice(i,1); } }
+    if(!reduce) smoke.forEach(s=>{ s.userData.t=(s.userData.t+dt*.16)%1; const u=s.userData.t; s.position.set(.09+Math.sin(u*5)*.012,.4+u*.26,-.03); s.scale.setScalar(.03+u*.07); s.material.opacity=(1-u)*.38*Math.min(1,u*6); });
+    renderer.render(scene,camera); requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
